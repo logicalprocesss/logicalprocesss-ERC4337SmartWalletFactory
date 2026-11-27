@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
+pragma solidity ^0.8.34;
 
 import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import "./SimpleAccount.sol";
@@ -8,26 +8,27 @@ import "./SimpleAccount.sol";
  * @title SimpleAccountFactory
  * @dev Deploys SimpleAccount proxies using CREATE2 for deterministic addresses.
  *
- * The factory generates a unique wallet address for each (owner, salt) pair
- * before the wallet is deployed. This enables "counterfactual" wallet addresses:
- * users can receive funds at their wallet address before ever paying gas to deploy.
+ * Each (owner, salt) pair always maps to the same wallet address, so you can
+ * receive funds at your wallet address before the wallet is actually deployed.
  *
- * The Bundler calls getAddress() to predict the address, then includes the
- * initCode (factory address + createAccount calldata) in the UserOperation.
- * The EntryPoint deploys the wallet on first use if it doesn't exist yet.
+ * Because the owner is baked into the wallet's creation data, nobody else can
+ * deploy a wallet at your address with a different owner.
  */
 contract SimpleAccountFactory {
     SimpleAccount public immutable accountImplementation;
 
     event AccountCreated(address indexed account, address indexed owner, uint256 salt);
 
-    constructor() {
-        accountImplementation = new SimpleAccount();
+    // CHANGED: the EntryPoint address is now passed in when you deploy the
+    // factory, and handed on to SimpleAccount (which now requires it).
+    // v0.7 EntryPoint: 0x0000000071727De22E5E9d8BAf0edAc6f37da032
+    constructor(address entryPoint) {
+        accountImplementation = new SimpleAccount(entryPoint);
     }
 
     /**
-     * @dev Deploy a new SimpleAccount proxy for the given owner and salt.
-     * If already deployed at the predicted address, return the existing one.
+     * @dev Deploy a new wallet for the given owner and salt.
+     * If one already exists at that address, return it instead.
      */
     function createAccount(address owner, uint256 salt) external returns (SimpleAccount) {
         address addr = getAddress(owner, salt);
@@ -49,8 +50,7 @@ contract SimpleAccountFactory {
     }
 
     /**
-     * @dev Compute the deterministic address for a (owner, salt) pair.
-     * This address can receive funds before the wallet is deployed.
+     * @dev Predict the wallet address for an (owner, salt) pair.
      */
     function getAddress(address owner, uint256 salt) public view returns (address) {
         bytes memory initData = abi.encodeCall(SimpleAccount.initialize, (owner));
