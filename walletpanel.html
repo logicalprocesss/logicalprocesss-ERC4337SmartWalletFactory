@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Smart Wallet</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #fff;
+      --text: #1b1f24;
+      --muted: #5d6672;
+      --line: #d9dde3;
+      --accent: #3b5bdb;
+      --ok: #1a7f4b;
+      --bad: #c92a2a;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14171c;
+        --card: #1d2128;
+        --text: #e8eaee;
+        --muted: #9aa3af;
+        --line: #2f353f;
+        --accent: #7c93f5;
+        --ok: #4cc38a;
+        --bad: #ff7b7b;
+      }
+    }
+
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.5 system-ui, sans-serif;
+    }
+
+    main {
+      max-width: 620px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      font-size: 22px;
+      margin: 0 0 4px;
+    }
+
+    h2 {
+      font-size: 16px;
+      margin: 0 0 10px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+      margin: 14px 0;
+    }
+
+    .muted {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 9px 10px;
+      margin: 4px 0 8px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+    }
+
+    button {
+      padding: 9px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button.secondary {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+    }
+
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 3px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .row span:last-child {
+      text-align: right;
+      word-break: break-all;
+    }
+
+    #log {
+      min-height: 20px;
+      font-size: 14px;
+      word-break: break-word;
+    }
+
+    .ok {
+      color: var(--ok);
+    }
+
+    .bad {
+      color: var(--bad);
+    }
+  </style>
+</head>
+
+<body>
+  <main>
+    <h1>My Smart Wallet</h1>
+    <p class="muted">Runs in your browser and talks to your wallet through MetaMask. Use a test network.</p>
+
+    <div class="card">
+      <h2>1. Connect</h2>
+      <button id="connect">Connect MetaMask</button>
+      <p class="muted" id="acct">Not connected.</p>
+      <label class="muted">Your smart wallet address</label>
+      <input id="addr" placeholder="0x...">
+      <button id="load">Load wallet</button>
+    </div>
+
+    <div class="card">
+      <h2>2. Create or find my wallet</h2>
+      <label class="muted">Factory address (the SimpleAccountFactory you deployed)</label>
+      <input id="factory" placeholder="0x...">
+      <button id="find">Find my wallet</button>
+      <button class="secondary" id="create">Create my wallet</button>
+      <p class="muted">Finding is free. Creating costs gas, and it only needs doing once per account.</p>
+    </div>
+
+    <div class="card" id="status" hidden>
+      <h2>Wallet status</h2>
+      <div id="rows"></div>
+      <p><button class="secondary" id="refresh">Refresh</button></p>
+    </div>
+
+    <div class="card">
+      <h2>Send ETH</h2>
+      <input id="to" placeholder="Send to address 0x...">
+      <input id="amt" placeholder="Amount in ETH, e.g. 0.005">
+      <button id="send">Send</button>
+    </div>
+
+    <div class="card">
+      <h2>Daily limit</h2>
+      <input id="lim" placeholder="Limit in ETH, e.g. 0.01">
+      <button id="setlim">Set limit</button>
+      <button class="secondary" id="applylim">Apply queued increase</button>
+      <p class="muted">Lowering takes effect now. Raising waits 1 day, then you apply it.</p>
+    </div>
+
+    <div class="card">
+      <h2>Guardians (backup people)</h2>
+      <input id="gs" placeholder="Addresses separated by commas">
+      <input id="th" placeholder="How many must agree, e.g. 2">
+      <button id="setg">Set guardians</button>
+      <button class="secondary" id="cancelrec">Cancel active recovery</button>
+    </div>
+
+    <div class="card">
+      <h2>Result</h2>
+      <div id="log" class="muted">Nothing yet.</div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+  <script>
+    const ABI = [
+      "function owner() view returns (address)",
+      "function dailyLimit() view returns (uint256)",
+      "function remainingToday() view returns (uint256)",
+      "function guardians() view returns (address[])",
+      "function threshold() view returns (uint256)",
+      "function recoveryNewOwner() view returns (address)",
+      "function recoveryEta() view returns (uint256)",
+      "function pendingLimit() view returns (uint256)",
+      "function pendingLimitEta() view returns (uint256)",
+      "function execute(address target, uint256 value, bytes data)",
+      "function setDailyLimit(uint256 newLimit)",
+      "function applyLimitIncrease()",
+      "function setGuardians(address[] list, uint256 newThreshold)",
+      "function cancelRecovery()"
+    ];
+    const $ = id => document.getElementById(id);
+    let provider, signer, wallet;
+
+    function log(msg, bad) { const el = $('log'); el.textContent = msg; el.className = bad ? 'bad' : 'ok'; }
+    async function run(fn) { try { await fn(); } catch (e) { log(e.reason || e.shortMessage || e.message, true); } }
+    function need() { if (!wallet) throw new Error('Connect MetaMask and load your wallet first.'); }
+    async function send(txPromise) {
+      const tx = await txPromise;
+      log('Sent. Waiting for confirmation...');
+      await tx.wait();
+      log('Done.');
+      await refresh();
+    }
+    const eth = v => v === ethers.MaxUint256 ? 'No limit set' : ethers.formatEther(v) + ' ETH';
+    const when = t => t === 0n ? 'none' : new Date(Number(t) * 1000).toLocaleString();
+
+    async function refresh() {
+      need();
+      const addr = await wallet.getAddress();
+      const [owner, bal, lim, rem, gs, th, rNew, rEta, pl, plEta] = await Promise.all([
+        wallet.owner(), provider.getBalance(addr), wallet.dailyLimit(), wallet.remainingToday(),
+        wallet.guardians(), wallet.threshold(), wallet.recoveryNewOwner(), wallet.recoveryEta(),
+        wallet.pendingLimit(), wallet.pendingLimitEta()
+      ]);
+      const isOwner = owner.toLowerCase() === signer.address.toLowerCase();
+      const rows = [
+        ['Owner', owner + (isOwner ? ' (you)' : ' (NOT your connected account)')],
+        ['Balance', ethers.formatEther(bal) + ' ETH'],
+        ['Daily limit', eth(lim)],
+        ['Left today', eth(rem)],
+        ['Queued limit increase', plEta === 0n ? 'none' : eth(pl) + ' at ' + when(plEta)],
+        ['Guardians', gs.length ? gs.join(', ') : 'none yet'],
+        ['Must agree', th.toString()],
+        ['Active recovery', rNew === ethers.ZeroAddress ? 'none' : 'to ' + rNew + ', ready ' + when(rEta)]
+      ];
+      $('rows').innerHTML = '';
+      for (const [k, v] of rows) {
+        const r = document.createElement('div'); r.className = 'row';
+        const a = document.createElement('span'); a.textContent = k;
+        const b = document.createElement('span'); b.textContent = v;
+        r.append(a, b); $('rows').append(r);
+      }
+      $('status').hidden = false;
+    }
+
+    $('connect').onclick = () => run(async () => {
+      if (!window.ethereum) throw new Error('MetaMask not found in this browser.');
+      provider = new ethers.BrowserProvider(window.ethereum);
+      await provider.send('eth_requestAccounts', []);
+      signer = await provider.getSigner();
+      const net = await provider.getNetwork();
+      $('acct').textContent = signer.address + ' on chain ' + net.chainId;
+      log('Connected.');
+    });
+    $('load').onclick = () => run(async () => {
+      if (!signer) throw new Error('Connect MetaMask first.');
+      const a = $('addr').value.trim();
+      if (!ethers.isAddress(a)) throw new Error('That is not a valid address.');
+      wallet = new ethers.Contract(a, ABI, signer);
+      await refresh();
+      log('Wallet loaded.');
+    });
+    const FACTORY_IFACE = new ethers.Interface([
+      "function getAddress(address owner, uint256 salt) view returns (address)"
+    ]);
+    try { $('factory').value = localStorage.getItem('factory') || ''; } catch (e) { }
+
+    function factoryAddr() {
+      if (!signer) throw new Error('Connect MetaMask first.');
+      const f = $('factory').value.trim();
+      if (!ethers.isAddress(f)) throw new Error('Enter your factory address first.');
+      try { localStorage.setItem('factory', f); } catch (e) { }
+      return f;
+    }
+    async function findWallet() {
+      const f = factoryAddr();
+      const data = FACTORY_IFACE.encodeFunctionData('getAddress', [signer.address, 0n]);
+      const res = await provider.call({ to: f, data });
+      const predicted = FACTORY_IFACE.decodeFunctionResult('getAddress', res)[0];
+      $('addr').value = predicted;
+      const code = await provider.getCode(predicted);
+      if (code === '0x') {
+        log('Your wallet address will be ' + predicted + ', but it is not created yet. Click "Create my wallet".', true);
+        return;
+      }
+      wallet = new ethers.Contract(predicted, ABI, signer);
+      await refresh();
+      log('Found your wallet: ' + predicted);
+    }
+    $('find').onclick = () => run(findWallet);
+    $('create').onclick = () => run(async () => {
+      const f = factoryAddr();
+      const factory = new ethers.Contract(f, ['function createAccount(address owner, uint256 salt) returns (address)'], signer);
+      log('Confirm in MetaMask...');
+      const tx = await factory.createAccount(signer.address, 0n);
+      log('Sent. Waiting for confirmation...');
+      await tx.wait();
+      await findWallet();
+    });
+    $('refresh').onclick = () => run(refresh);
+    $('send').onclick = () => run(async () => {
+      need();
+      await send(wallet.execute($('to').value.trim(), ethers.parseEther($('amt').value.trim()), '0x'));
+    });
+    $('setlim').onclick = () => run(async () => {
+      need();
+      await send(wallet.setDailyLimit(ethers.parseEther($('lim').value.trim())));
+    });
+    $('applylim').onclick = () => run(async () => { need(); await send(wallet.applyLimitIncrease()); });
+    $('setg').onclick = () => run(async () => {
+      need();
+      const list = $('gs').value.split(/[\s,]+/).filter(Boolean);
+      await send(wallet.setGuardians(list, BigInt($('th').value.trim())));
+    });
+    $('cancelrec').onclick = () => run(async () => { need(); await send(wallet.cancelRecovery()); });
+  </script>
+</body>
+
+</html>
